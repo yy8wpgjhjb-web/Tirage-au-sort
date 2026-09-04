@@ -1,0 +1,21 @@
+<!DOCTYPE html><html lang="fr"><head>
+<meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1"/>
+<title>Tirage au sort</title>
+<link rel="manifest" href="./manifest.json"/>
+<meta name="theme-color" content="#0B0E1B"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<meta name="apple-mobile-web-app-title" content="Tirage"/>
+<link rel="apple-touch-icon" href="./icons/icon-192.png"/>
+<style>html,body{margin:0;padding:0;width:100%;background:#0B0E1B}#boot{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;font-family:Georgia,serif;color:#F4F6FF;background:#0B0E1B}#boot .mark{font-size:38px}#boot .err{font-family:-apple-system,sans-serif;font-size:13px;color:#FF5C7A;max-width:300px;text-align:center}</style>
+</head><body>
+<div id="boot"><div class="mark">🎡</div><div>Chargement…</div></div>
+<div id="root"></div>
+<script src="./vendor/react.production.min.js"></script>
+<script src="./vendor/react-dom.production.min.js"></script>
+<script src="./app.compiled.js" onerror="document.getElementById('boot').innerHTML='<div class=mark>⚠️</div><div>Erreur</div><div class=err>Vérifie que tous les fichiers ont été déposés ensemble.</div>'"></script>
+<script>
+const obs=new MutationObserver(()=>{if(document.getElementById("root").childElementCount>0){document.getElementById("boot")?.remove();obs.disconnect();}});
+obs.observe(document.getElementById("root"),{childList:true});
+setTimeout(()=>{const r=document.getElementById("root"),b=document.getElementById("boot");if(b&&r&&!r.childElementCount)b.innerHTML='<div class="mark">⚠️</div><div>Impossible de démarrer</div><div class="err">Recharge la page ou vérifie les fichiers.</div>';},4000);
+</script></body></html>
