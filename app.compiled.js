@@ -3,6 +3,23 @@ const {
   useEffect,
   useRef
 } = React;
+const _store = {
+  get: async k => {
+    const v = localStorage.getItem(k);
+    return v === null ? null : {
+      key: k,
+      value: v
+    };
+  },
+  set: async (k, v) => {
+    localStorage.setItem(k, v);
+    return {
+      key: k,
+      value: v
+    };
+  }
+};
+window.storage = window.storage || _store;
 
 // ---------- Helpers ----------
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -340,27 +357,27 @@ function App() {
   const [rosterImportError, setRosterImportError] = useState(null);
   const rosterFileInputRef = useRef(null);
   useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        setData({
-          ...emptyData(),
-          ...parsed,
-          settings: {
-            ...emptyData().settings,
-            ...(parsed.settings || {})
-          }
-        });
-      }
-    } catch (e) {}
-    setLoaded(true);
+    (async () => {
+      try {
+        const res = await window.storage.get(STORAGE_KEY, false);
+        if (res && res.value) {
+          const parsed = JSON.parse(res.value);
+          setData({
+            ...emptyData(),
+            ...parsed,
+            settings: {
+              ...emptyData().settings,
+              ...(parsed.settings || {})
+            }
+          });
+        }
+      } catch (e) {}
+      setLoaded(true);
+    })();
   }, []);
   useEffect(() => {
     if (!loaded) return;
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-    } catch (e) {}
+    window.storage.set(STORAGE_KEY, JSON.stringify(data), false).catch(() => {});
   }, [data, loaded]);
   useEffect(() => {
     if (!toast) return;
@@ -393,6 +410,33 @@ function App() {
       ...d,
       classes: d.classes.filter(c => c.id !== classId)
     }));
+  }
+  function duplicateClass(classId, name) {
+    const newName = (name || "").trim();
+    if (!newName) return false;
+    if (data.classes.some(c => normalize(c.name) === normalize(newName))) {
+      setToast("Une classe porte déjà ce nom");
+      return false;
+    }
+    setData(d => {
+      const src = d.classes.find(c => c.id === classId);
+      if (!src) return d;
+      const copy = {
+        ...src,
+        id: uid(),
+        name: newName,
+        students: src.students.map(st => ({
+          ...st,
+          id: uid()
+        }))
+      };
+      return {
+        ...d,
+        classes: [...d.classes, copy]
+      };
+    });
+    setToast(`Classe « ${newName} » créée`);
+    return true;
   }
   function addStudent(classId, prenom, nom, sexe) {
     if (!prenom.trim() && !nom.trim()) return;
@@ -752,6 +796,7 @@ function App() {
   function confirmRosterImport() {
     let addedClasses = 0;
     let addedStudents = 0;
+    let replacedClasses = 0;
     setData(d => {
       const classes = d.classes.map(c => ({
         ...c,
@@ -770,7 +815,16 @@ function App() {
           };
           classes.push(target);
           addedClasses++;
+        } else {
+          replacedClasses++;
         }
+        // Remplacement de la liste : on garde les identifiants des élèves déjà connus (historiques conservés)
+        const previous = target.students;
+        target.students = [];
+        const otherIds = new Set();
+        classes.forEach(c => {
+          if (c !== target) c.students.forEach(st => otherIds.add(st.id));
+        });
         (incoming.students || []).forEach(s => {
           let prenom = "",
             nom = "",
@@ -792,15 +846,27 @@ function App() {
           const displayName = `${prenom} ${nom}`.trim();
           const exists = target.students.some(st => normalize(studentDisplayName(st)) === normalize(displayName));
           if (!exists) {
-            target.students.push({
-              id: s && s.id || uid(),
-              prenom,
-              nom,
-              sexe,
-              colorIndex: totalStudents % COLORS.length
-            });
-            totalStudents++;
-            addedStudents++;
+            const prev = previous.find(st => s && s.id && st.id === s.id || normalize(studentDisplayName(st)) === normalize(displayName));
+            const id = prev ? prev.id : s && s.id && !otherIds.has(s.id) ? s.id : uid();
+            otherIds.add(id);
+            if (prev) {
+              target.students.push({
+                ...prev,
+                prenom,
+                nom,
+                sexe
+              });
+            } else {
+              target.students.push({
+                id,
+                prenom,
+                nom,
+                sexe,
+                colorIndex: totalStudents % COLORS.length
+              });
+              totalStudents++;
+              addedStudents++;
+            }
           }
         });
       });
@@ -815,7 +881,7 @@ function App() {
       };
     });
     setPendingRosterImport(null);
-    setToast(`${addedStudents} élève(s) et ${addedClasses} classe(s) ajoutés`);
+    setToast(`Import terminé : ${addedClasses} classe(s) créée(s), ${replacedClasses} liste(s) remplacée(s)`);
   }
   const lastDraw = data.draws[0] || null;
   function selfNominate(studentId) {
@@ -873,6 +939,7 @@ function App() {
     data: data,
     draws: data.draws,
     onAddClass: addClass,
+    onDuplicateClass: duplicateClass,
     onDeleteClass: id => setConfirmDeleteClass(id),
     onAddStudent: addStudent,
     onDeleteStudent: (classId, studentId, name) => setConfirmDeleteStudent({
@@ -985,8 +1052,8 @@ function App() {
     onConfirm: () => setImportError(null)
   }), /*#__PURE__*/React.createElement(ConfirmModal, {
     open: !!pendingRosterImport,
-    title: "Importer ces classes et élèves ?",
-    message: "Les classes et élèves de ce fichier seront ajoutés à ceux déjà présents (les doublons par nom sont ignorés). Rien n'est supprimé.",
+    title: "Importer et remplacer les listes ?",
+    message: "Une classe du fichier qui porte le même nom qu'une classe existante REMPLACE sa liste d'élèves (les élèves déjà connus gardent leur historique ; les historiques ne sont jamais supprimés). Les nouvelles classes sont créées.",
     confirmLabel: "Importer",
     onCancel: () => setPendingRosterImport(null),
     onConfirm: confirmRosterImport
@@ -1172,6 +1239,7 @@ function RoueTab({
 // ---------- Classes Tab ----------
 function ClassesTab({
   data,
+  onDuplicateClass,
   draws,
   onAddClass,
   onDeleteClass,
@@ -1180,6 +1248,8 @@ function ClassesTab({
   onUpdateStudent
 }) {
   const [newClass, setNewClass] = useState("");
+  const [dupFor, setDupFor] = useState(null);
+  const [dupName, setDupName] = useState("");
   const [newStudent, setNewStudent] = useState({});
   const [expanded, setExpanded] = useState({});
   const [showRecent, setShowRecent] = useState({});
@@ -1293,9 +1363,36 @@ function ClassesTab({
     }, /*#__PURE__*/React.createElement("div", {
       className: "class-body-actions"
     }, /*#__PURE__*/React.createElement("button", {
+      className: "link-action",
+      onClick: () => {
+        setDupFor(dupFor === c.id ? null : c.id);
+        setDupName(c.name + " (copie)");
+      }
+    }, "Dupliquer la classe"), /*#__PURE__*/React.createElement("button", {
       className: "link-danger",
       onClick: () => onDeleteClass(c.id)
-    }, "Supprimer la classe")), c.students.map(s => {
+    }, "Supprimer la classe")), dupFor === c.id && /*#__PURE__*/React.createElement("div", {
+      className: "student-edit-form"
+    }, /*#__PURE__*/React.createElement("p", {
+      className: "page-sub",
+      style: {
+        margin: "0 0 8px"
+      }
+    }, "Copie la liste d'élèves sous un autre nom (ex : « 4°B SNT »). L'historique n'est pas copié."), /*#__PURE__*/React.createElement("div", {
+      className: "student-add-row2"
+    }, /*#__PURE__*/React.createElement("input", {
+      className: "input",
+      value: dupName,
+      onChange: e => setDupName(e.target.value)
+    }), /*#__PURE__*/React.createElement("button", {
+      className: "act act-ok",
+      onClick: () => {
+        if (onDuplicateClass(c.id, dupName)) setDupFor(null);
+      }
+    }, "Dupliquer"), /*#__PURE__*/React.createElement("button", {
+      className: "act act-warn",
+      onClick: () => setDupFor(null)
+    }, "Annuler"))), c.students.map(s => {
       const displayName = studentDisplayName(s);
       const isEditing = editingStudent === s.id;
       if (isEditing) {
@@ -1895,7 +1992,8 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; }
 .chevron { color: var(--text-faint); font-size: 13px; width: 12px; flex-shrink: 0; }
 .class-count { font-size: 12px; color: var(--text-soft); white-space: nowrap; }
 .class-body { padding: 0 14px 14px; border-top: 1px solid var(--rule); }
-.class-body-actions { display: flex; justify-content: flex-end; padding: 10px 0 2px; }
+.class-body-actions { display: flex; justify-content: space-between; align-items: center; padding: 10px 0 2px; }
+.link-action { background: none; border: none; color: inherit; text-decoration: underline; font-size: 14px; min-height: 44px; padding: 0 4px; cursor: pointer; font-family: inherit; opacity: .85; }
 .student-row { display: flex; align-items: center; justify-content: space-between; padding: 7px 0; border-bottom: 1px dashed var(--rule); }
 .student-row:last-of-type { border-bottom: none; }
 .student-name { font-size: 14.5px; color: var(--text); display: flex; align-items: center; gap: 8px; }
